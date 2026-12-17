@@ -2,9 +2,13 @@ const express = require('express');
 const { WebSocketServer, WebSocket } = require('ws');
 const http = require('http');
 const url = require('url');
+const path = require('path');
 
 const app = express();
 const port = process.env.PORT || 3000;
+
+// Serve static web viewer from 'public' folder at root URL '/'
+app.use(express.static(path.join(__dirname, 'public')));
 
 // Create HTTP server for Express and WebSocket integration
 const server = http.createServer(app);
@@ -12,8 +16,8 @@ const server = http.createServer(app);
 // Initialize WebSocket server
 const wss = new WebSocketServer({ server });
 
-// Health-check endpoints required for Render / Uptime monitors
-app.get('/', (req, res) => {
+// Status API endpoint
+app.get('/status', (req, res) => {
   res.status(200).json({
     status: 'online',
     service: 'webrtc-signaling-server',

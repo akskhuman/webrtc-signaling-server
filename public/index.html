@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>WebRTC Android Stream Viewer</title>
+    <style>
+        body { font-family: Arial, sans-serif; background: #111; color: #fff; text-align: center; margin: 0; padding: 20px; }
+        video { width: 80%; max-width: 900px; border: 2px solid #333; border-radius: 8px; background: #000; margin-top: 20px; }
+        .controls { margin: 20px 0; }
+        input, button { padding: 10px 15px; font-size: 16px; border-radius: 5px; border: none; margin: 5px; }
+        button { background: #007bff; color: white; cursor: pointer; }
+        button:hover { background: #0056b3; }
+        #status { font-weight: bold; margin: 10px; color: #ffc107; }
+    </style>
+</head>
+<body>
+    <h1>WebRTC Android Stream Viewer</h1>
+    <div class="controls">
+        <input type="text" id="roomId" placeholder="Enter Room ID (e.g. my_room)" value="my_room">
+        <button onclick="connect()">Connect & View</button>
+    </div>
+    <div id="status">Status: Disconnected</div>
+    <div>
+        <video id="remoteVideo" autoplay playsinline controls></video>
+    </div>
+
+    <script>
+        let ws;
+        let pc;
+        const statusDiv = document.getElementById('status');
+        const remoteVideo = document.getElementById('remoteVideo');
+
+        const rtcConfig = {
+            iceServers: [
+                { urls: 'stun:stun.l.google.com:19302' },
+                { urls: 'stun:stun1.l.google.com:19302' }
+            ]
+        };
+
+        function connect() {
+            const roomId = document.getElementById('roomId').value.trim();
+            if (!roomId) {
+                alert('Please enter a room ID');
+                return;
+            }
+
+            statusDiv.innerText = 'Status: Connecting to signaling server...';
+
+            const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+            const wsUrl = `${protocol}//${window.location.host}?room=${roomId}`;
+
+            ws = new WebSocket(wsUrl);
+
+            ws.onopen = () => {
+                statusDiv.innerText = 'Status: Connected to signaling server. Waiting for peer...';
+            };
+
+            ws.onmessage = async (event) => {
+                const message = event.data;
+
+                if (message.startsWith('STATE ')) {
+                    const state = message.substring(6);
+                    statusDiv.innerText = `Status: Session State -> ${state}`;
+                } else if (message.startsWith('OFFER ')) {
+                    const sdp = message.substring(6);
+                    await handleOffer(sdp);
+                } else if (message.startsWith('ANSWER ')) {
+                    const sdp = message.substring(7);
+                    await handleAnswer(sdp);
+                } else if (message.startsWith('ICE ')) {
+                    const candidateData = message.substring(4);
+                    await handleIce(candidateData);
+                }
+            };
+
+            ws.onerror = (err) => {
+                statusDiv.innerText = 'Status: WebSocket Error';
+                console.error(err);
+            };
+
+            ws.onclose = () => {
+                statusDiv.innerText = 'Status: Disconnected';
+            };
+        }
+
+        async function createPeerConnection() {
+            if (pc) return;
+            pc = new RTCPeerConnection(rtcConfig);
+
+            pc.onicecandidate = (event) => {
+                if (event.candidate) {
+                    ws.send(`ICE ${JSON.stringify(event.candidate)}`);
+                }
+            };
+
+            pc.ontrack = (event) => {
+                console.log('Received remote track:', event.streams[0]);
+                remoteVideo.srcObject = event.streams[0];
+            };
+        }
+
+        async function handleOffer(sdpJson) {
+            await createPeerConnection();
+            const offer = JSON.parse(sdpJson);
+            await pc.setRemoteDescription(new RTCSessionDescription(offer));
+
+            const answer = await pc.createAnswer();
+            await pc.setLocalDescription(answer);
+
+            ws.send(`ANSWER ${JSON.stringify(answer)}`);
+            statusDiv.innerText = 'Status: Connected & Streaming!';
+        }
+
+        async function handleAnswer(sdpJson) {
+            const answer = JSON.parse(sdpJson);
+            await pc.setRemoteDescription(new RTCSessionDescription(answer));
+        }
+
+        async function handleIce(candidateJson) {
+            const candidate = JSON.parse(candidateJson);
+            if (pc) {
+                await pc.addIceCandidate(new RTCIceCandidate(candidate));
+            }
+        }
+    </script>
+</body>
+</html>
